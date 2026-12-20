@@ -1,72 +1,122 @@
 ---
 name: task-intake
-description: "Use at task start: pull task context and links (Jira, Figma, GitLab)."
-version: 1.0.0
+description: "Single entry point for a task: gather context and move it through the workflow."
+version: 1.1.0
 license: MIT
 platforms: [linux, macos]
-tags: [task, workflow, jira, figma, gitlab, links]
+tags: [task, workflow, orchestrator, jira, figma, gitlab]
 ---
 
-# Task Intake
+# Task Intake — оркестратор задачи
 
-Единая точка входа в задачу: берёт описание (фича/баг), вытаскивает из него ссылки на трекеры, Figma и Git, классифицирует их и собирает контекст через профильные навыки. Работает как оркестратор: сам API не дёргает, а использует `jira-task`, `figma-design-inspect` и `gitlab-mr`.
+Единый навык на весь цикл работы над задачей: intake → контекст (Jira, Figma, GitLab) → реализация → MR → ревью → CI → мердж. Пользователь запускает только этот навык и говорит, что делать дальше; профильные навыки (`jira-task`, `figma-design-inspect`, `gitlab-mr`) он не вызывает вручную — оркестратор сам дёргает их скрипты и хранит состояние в файле задачи.
 
 ## When to Use
 
-- Пользователь дал задачу на старте: ключ/ссылку Jira, либо вставил описание фичи/бага текстом.
-- Нужно быстро собрать всё связанное: описание задачи, макет Figma, MR/ветки GitLab, вложенные задачи.
-- Если пользователь просто прислал ссылку или описание: собери контекст и дай сводку, не останавливайся с вопросом «что делать?».
+- Старт фичи/бага: ключ или ссылка Jira, вставленное описание, ссылки Figma/GitLab.
+- Продолжение уже начатой задачи: «продолжай», «дальше», «что там по ревью», «проверь пайплайн», «создай MR», «смерджи» — без повторного пересказа контекста.
+- Есть готовая фактура (MR URL, ссылка Figma, описание задачи) без предыдущего состояния — подхвати её и начни с соответствующего этапа.
+- Пользователь просто прислал ссылку/описание — не спрашивай «что делать?», собери контекст и дай сводку.
 
 ## Prerequisites
 
-- Профильные навыки (если установлены рядом): `jira-task`, `figma-design-inspect`, `gitlab-mr`. Их токены и инструкции по получению — внутри них; этот навык токены не хранит и не печатает.
-- Python 3, только стандартная библиотека (скрипт выделения ссылок).
-- Для `gitlab_issue` отдельного инструмента нет: ссылка просто попадает в сводку как контекст.
+- Профильные навыки лежат рядом в каталоге навыков `<skills_dir>`:
+  - `<skills_dir>/jira-task/scripts/jira.py`
+  - `<skills_dir>/figma-design-inspect/scripts/figma_get.py`
+  - `<skills_dir>/gitlab-mr/scripts/gitlab_mr.py`
+- Токены (`JIRA_API_TOKEN`, `FIGMA_TOKEN`, `GITLAB_TOKEN`) и инструкции по их получению — внутри профильных навыков. Оркестратор токены не хранит и не печатает; если токена нет, профильный скрипт сам печатает инструкцию — передай её пользователю.
+- Python 3, только стандартная библиотека.
+
+## State file
+
+Состояние задачи хранится в `<notes_dir>/tasks/<task-key>.md` (по умолчанию `~/notes/tasks`, переопределяется `TASK_NOTES_DIR`). `<task-key>` — ключ задачи (`ANDR-122769`, `PROJ-123`), либо идентификатор из MR/URL.
+
+- **В начале любого запуска сначала прочитай файл состояния**, если он есть. Не собирай заново то, что уже сохранено.
+- После каждого этапа обновляй `stage:` и добавляй новые факты, не теряя старые.
+- Шаблон:
+
+```markdown
+# <task-key>: <summary>
+stage: intake
+source: <url или "pasted text">
+task:
+  title: <...>
+  status: <...>
+figma:
+  - <url>
+jira:
+  - <url>
+gitlab:
+  - <url>
+mr: <url или ->
+branch: <branch или ->
+pipeline: <id/status или ->
+notes: <краткие факты: DoD, ограничения, решения>
+```
+
+Этапы по порядку: `intake` → `context` → `implementation` → `mr` → `review` → `ci` → `merge` → `done`.
 
 ## How to Run
 
-Выделить и классифицировать ссылки из текста:
-
 ```bash
+# классификация ссылок из текста задачи
 python3 "<skill_dir>/scripts/collect_links.py" 'текст задачи'
 python3 "<skill_dir>/scripts/collect_links.py" @/path/to/task.txt
-python3 "<skills>/jira-task/scripts/jira.py" show PROJ-123 | python3 "<skill_dir>/scripts/collect_links.py" -
+
+# профильные скрипты (вызывает оркестратор, не пользователь)
+python3 "<skills_dir>/jira-task/scripts/jira.py" show PROJ-123
+python3 "<skills_dir>/figma-design-inspect/scripts/figma_get.py" '<figma-url>'
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" show '<mr-url>'
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" comments '<mr-url>'
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" approvals '<mr-url>'
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" pipelines '<mr-url>'
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" jobs <project> <pipeline_id>
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" log <project> <job_id> --tail 200
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" create <project> --source <br> --target <br> --title "<...>" --description "<...>" [--draft]
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" comment '<mr-url>' "текст"
+python3 "<skills_dir>/gitlab-mr/scripts/gitlab_mr.py" merge '<mr-url>' [--remove-source-branch]
 ```
 
-Вывод — строки `KIND<TAB>URL`, где `KIND`: `figma`, `jira`, `gitlab_mr`, `gitlab_issue`, `gitlab`, `github`, `other`. Либо `No links found.`.
+## Procedure по этапам
 
-Дальше по видам:
+1. **intake** — получить текст задачи и ссылки.
+   - Jira ключ/URL → `jira-task show`, взять summary, description, комментарии.
+   - Текст вставлен → использовать как есть.
+   - Другой трекер (YouTrack и т.п.) без адаптера → если не получилось получить описание, попроси вставить текст; ссылку сохрани в state.
+   - Прогони `collect_links.py` по description + комментариям, разложи ссылки по state (`figma`, `jira`, `gitlab`, ...).
+2. **context** — собрать контекст по ссылкам (каждый URL один раз):
+   - `figma` → `figma_get.py` (кэш переиспользуется), затем разбор JSON: имя/id узла, размеры, ключевые экраны/ограничения. Не выводить большой JSON целиком.
+   - `jira` (другая задача) → `jira-task show`.
+   - `gitlab_mr` → `gitlab-mr show` + `comments` (при необходимости `approvals`, `pipelines`).
+   - `gitlab_issue`, `gitlab`, `github`, `other` → сохранить как ссылки; `gitlab_issue` пока не поддержан API.
+   - Выдай пользователю единую сводку: суть задачи и требования, дизайн-контекст, git-контекст, открытые вопросы. `stage: context`.
+3. **implementation** — код пишет агент/пользователь (оркестратор только фиксирует ветку и решения в state). Если в окружении есть профильные навыки сборки/проверки — используй их.
+4. **mr** — убедись, что ветка запушена (сам навык git push не делает), затем `gitlab-mr create`; сохрани `mr` URL и `stage: mr`.
+5. **review** — по MR: `comments` + `approvals`; перескажи, что просят исправить и что уже resolved/approved. Если пользователь просит ответить — `comment`. `stage: review`.
+6. **ci** — `pipelines <mr-url>`, взять последний пайплайн; `jobs <project> <pipeline_id>`; для упавших — `log <project> <job_id> --tail 200` и краткий разбор причины. `stage: ci`.
+7. **merge** — проверить апрувы и зелёный пайплайн; если есть блокеры (красный CI, неразрешённые треды, не хватает апрувов) — сообщить и не мерджить без явного согласия пользователя. Иначе `merge <mr-url>` (при необходимости `--remove-source-branch`). `stage: merge` / `done`.
+8. **done** — короткий итог: что сделано, ссылки на задачу/MR/пайплайн.
 
-- `figma` → `figma-design-inspect`: `python3 "<skills>/figma-design-inspect/scripts/figma_get.py" '<url>'`, затем разбор JSON (кэш переиспользуй).
-- `jira` → `jira-task`: `show <url>` (текущую задачу повторно не тяни).
-- `gitlab_mr` → `gitlab-mr`: `show <url>` и `comments <url>`.
-- `gitlab_issue` → только упомяни в сводке (API issues пока не поддержан).
-- `gitlab`, `github`, `other` → перечисли как ссылки; тяни только если пользователь явно просит или это нужно для задачи.
+## Продвижение по процессу
 
-## Procedure
-
-1. **Получи текст задачи.**
-   - Есть ключ или URL Jira → сначала `jira-task: show`, возьми summary/description/комментарии (и вложения-ссылки).
-   - Описание вставлено текстом → используй его как есть.
-2. **Извлеки ссылки** скриптом `collect_links.py` (передай текст аргументом, файлом через `@` или stdin).
-3. **Собери контекст по каждой ссылке** через профильные навыки (см. How to Run). Повторяющиеся URL обрабатывай один раз; ссылку на саму задачу не запрашивай второй раз.
-4. **Собери сводку в одном ответе:**
-   - суть задачи и требования (из описания и комментариев);
-   - дизайн: имя/id узла Figma, размеры, ключевые экраны и ограничения;
-   - Git: связанные MR, их state, ветки, ключевые комментарии ревью;
-   - связанные задачи/ссылки и открытые вопросы.
-5. Не выдумывай отсутствующие данные. Если ссылку не удалось разобрать или получить — явно напиши почему (без токенов).
+- «продолжай» / «дальше» → прочитай state и выполни следующий этап после текущего `stage`.
+- Пользователь называет этап («создай MR», «глянь ревью», «упал пайплайн на джобе X», «смерджи») → перейди сразу к нему, используя сохранённую фактуру; при необходимости обнови state.
+- Дал только MR URL → создай state с `mr:` и начни с `review`.
+- Дал только Figma-ссылку → начни с `context` для неё.
+- Не заставляй пользователя пересказывать контекст и не проси его запускать `jira-task`/`figma-design-inspect`/`gitlab-mr` — это делаешь ты.
 
 ## Pitfalls
 
-- Не дублируй реализацию API в этом навыке — вызывай готовые скрипты `jira-task`, `figma-design-inspect`, `gitlab-mr`.
-- Figma JSON может быть большим: не выводи его в контекст целиком, используй скрипт навыка и печатай только сводки.
+- Не дублируй API-код в оркестраторе — вызывай скрипты профильных навыков.
+- Figma JSON может быть большим: не выводи его в контекст целиком, печатай только сводки; повторный `figma_get.py` для сохранённого узла HTTP не тратит.
 - Ссылки с `&` и `?` передавай в кавычках.
 - Токены не выводить в stdout, stderr, логи или ответы.
-- Если ссылка на Figma/задачу уже загружена в постоянное хранилище — переиспользуй сохранённый JSON без новых HTTP-запросов.
+- `gitlab-mr` не пушит ветки и не создаёт их; `create`/`merge` работают только через API.
+- Если профильный скрипт вернул 401/403/404 — сообщи причину (токен/scope/доступ), не обходи ограничения.
 
 ## Verification
 
-- `collect_links.py` возвращает все URL из текста, без дублей, с корректным `KIND`.
-- Для каждого `figma`/`jira`/`gitlab_mr` либо получен контекст профильным навыком, либо явно указана причина, почему нет.
-- Итоговая сводка содержит задачу, дизайн-контекст, git-контекст и список ссылок; значения подтверждены ответами API/JSON.
+- В state-файле после каждого запуска актуальный `stage` и факты (ссылки, MR, ветка, пайплайн).
+- Для каждого `figma`/`jira`/`gitlab_mr` контекст получен профильным скриптом либо явно указана причина, почему нет.
+- Команды «продолжай» и «сделай этап X» работают из сохранённого состояния без повторного сбора контекста.
+- Итоговые ответы содержат факты из API/JSON, а не догадки.

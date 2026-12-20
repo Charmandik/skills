@@ -122,6 +122,29 @@ def api_list(host, token, path, params=None):
     return items[:500]
 
 
+def api_text(host, token, path, tail=200):
+    url = f"{host.rstrip('/')}/api/v4{path}"
+    request = urllib.request.Request(
+        url, headers={"PRIVATE-TOKEN": token, "User-Agent": "gitlab-mr-skill"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            text = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        body = exc.read(2048).decode("utf-8", errors="replace")
+        if exc.code == 401:
+            fail(TOKEN_HELP)
+        if exc.code == 403:
+            fail(f"GitLab API HTTP 403: insufficient token scope or access: {body[:300]}")
+        fail(f"GitLab API HTTP {exc.code}: {body[:500]}")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        fail(f"GitLab request failed: {exc}")
+    lines = text.splitlines()
+    if tail and len(lines) > tail:
+        lines = lines[-tail:]
+    return "\n".join(lines)
+
+
 def author_name(obj):
     return (obj or {}).get("author", {}).get("username") or (obj or {}).get("username") or "unknown"
 
@@ -208,6 +231,61 @@ def cmd_create(host, token, project, args):
     print(mr.get("web_url"))
 
 
+def cmd_pipelines(host, token, project, iid):
+    path = f"/projects/{urllib.parse.quote(project, safe='')}/merge_requests/{iid}/pipelines"
+    pipelines = api_list(host, token, path)
+    if not pipelines:
+        print("No pipelines.")
+        return
+    for pipeline in pipelines:
+        print(
+            f"#{pipeline.get('id')}\t{pipeline.get('status')}\t{pipeline.get('ref')}\t"
+            f"{(pipeline.get('sha') or '')[:8]}\t{pipeline.get('web_url')}"
+        )
+
+
+def cmd_jobs(host, token, project, pipeline_id):
+    path = f"/projects/{urllib.parse.quote(project, safe='')}/pipelines/{pipeline_id}/jobs"
+    jobs = api_list(host, token, path)
+    if not jobs:
+        print("No jobs.")
+        return
+    for job in jobs:
+        print(
+            f"{job.get('id')}\t{job.get('status')}\t{job.get('stage')}\t"
+            f"{job.get('name')}\t{job.get('web_url')}"
+        )
+
+
+def cmd_log(host, token, project, job_id, tail):
+    path = f"/projects/{urllib.parse.quote(project, safe='')}/jobs/{job_id}/trace"
+    print(api_text(host, token, path, tail=tail))
+
+
+def cmd_approvals(host, token, project, iid):
+    path = f"/projects/{urllib.parse.quote(project, safe='')}/merge_requests/{iid}/approvals"
+    data = api(host, token, "GET", path) or {}
+    approved_by = ", ".join(
+        ((item.get("user") or {}).get("username") or "?") for item in (data.get("approved_by") or [])
+    ) or "-"
+    print(f"Approved: {'yes' if data.get('approved') else 'no'}")
+    print(f"Approvals required: {data.get('approvals_required', '-')}")
+    print(f"Approvals left: {data.get('approvals_left', '-')}")
+    print(f"Approved by: {approved_by}")
+
+
+def cmd_merge(host, token, project, iid, sha, remove_source):
+    payload = {}
+    if sha:
+        payload["sha"] = sha
+    if remove_source:
+        payload["should_remove_source_branch"] = True
+    path = f"/projects/{urllib.parse.quote(project, safe='')}/merge_requests/{iid}/merge"
+    mr = api(host, token, "PUT", path, payload=payload)
+    print(f"Merged !{mr.get('iid')}: {mr.get('state')}")
+    print(mr.get("web_url"))
+
+
 def main():
     parser = argparse.ArgumentParser(description="GitLab merge request CLI via REST API v4")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -236,6 +314,29 @@ def main():
     p_create.add_argument("--title", required=True)
     p_create.add_argument("--description", default="")
     p_create.add_argument("--draft", action="store_true")
+
+    p_pipelines = sub.add_parser("pipelines", help="list merge request pipelines")
+    p_pipelines.add_argument("project_or_url")
+    p_pipelines.add_argument("iid", nargs="?")
+
+    p_jobs = sub.add_parser("jobs", help="list jobs of a pipeline")
+    p_jobs.add_argument("project")
+    p_jobs.add_argument("pipeline_id")
+
+    p_log = sub.add_parser("log", help="print tail of a job log")
+    p_log.add_argument("project")
+    p_log.add_argument("job_id")
+    p_log.add_argument("--tail", type=int, default=200)
+
+    p_approvals = sub.add_parser("approvals", help="show merge request approvals")
+    p_approvals.add_argument("project_or_url")
+    p_approvals.add_argument("iid", nargs="?")
+
+    p_merge = sub.add_parser("merge", help="merge a merge request")
+    p_merge.add_argument("project_or_url")
+    p_merge.add_argument("iid", nargs="?")
+    p_merge.add_argument("--sha")
+    p_merge.add_argument("--remove-source-branch", action="store_true")
 
     args = parser.parse_args()
     token = env_value("GITLAB_TOKEN")
@@ -268,6 +369,21 @@ def main():
     elif args.command == "create":
         host, project = resolve_project(args.project)
         cmd_create(host, token, project, args)
+    elif args.command == "pipelines":
+        host, project, iid = resolve_mr(args.project_or_url, args.iid)
+        cmd_pipelines(host, token, project, iid)
+    elif args.command == "jobs":
+        host, project = resolve_project(args.project)
+        cmd_jobs(host, token, project, args.pipeline_id)
+    elif args.command == "log":
+        host, project = resolve_project(args.project)
+        cmd_log(host, token, project, args.job_id, args.tail)
+    elif args.command == "approvals":
+        host, project, iid = resolve_mr(args.project_or_url, args.iid)
+        cmd_approvals(host, token, project, iid)
+    elif args.command == "merge":
+        host, project, iid = resolve_mr(args.project_or_url, args.iid)
+        cmd_merge(host, token, project, iid, args.sha, args.remove_source_branch)
     return 0
 
 

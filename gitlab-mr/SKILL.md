@@ -1,6 +1,6 @@
 ---
 name: gitlab-mr
-description: "Use for GitLab merge requests: inspect, read comments, comment, create."
+description: "Use for GitLab merge requests: inspect, comment, pipelines, approve state, create, merge."
 version: 1.0.0
 license: MIT
 platforms: [linux, macos]
@@ -57,7 +57,18 @@ python3 "<skill_dir>/scripts/gitlab_mr.py" comment <project> <iid> "Текст �
 # Создать MR (source должен быть уже запушен в GitLab)
 python3 "<skill_dir>/scripts/gitlab_mr.py" create <project> \
   --source feature/foo --target main --title "Add foo" --description "Описание" --draft
+
+# Пайплайны MR, джобы пайплайна и хвост лога упавшего джоба
+python3 "<skill_dir>/scripts/gitlab_mr.py" pipelines <project> <iid>
+python3 "<skill_dir>/scripts/gitlab_mr.py" jobs <project> <pipeline_id>
+python3 "<skill_dir>/scripts/gitlab_mr.py" log <project> <job_id> --tail 200
+
+# Апрувы и мердж MR
+python3 "<skill_dir>/scripts/gitlab_mr.py" approvals <project> <iid>
+python3 "<skill_dir>/scripts/gitlab_mr.py" merge <project> <iid> [--sha SHA] [--remove-source-branch]
 ```
+
+Для `show`/`comments`/`comment`/`pipelines`/`approvals`/`merge` вместо пары `<project> <iid>` можно передать полный URL MR. Для `jobs`/`log` `<project>` может быть путём проекта или URL.
 
 ## Procedure
 
@@ -69,8 +80,9 @@ python3 "<skill_dir>/scripts/gitlab_mr.py" create <project> \
 
 ## Pitfalls
 
-- Скрипт не делает `git push` и не создаёт ветки: `create` вызывает только GitLab API, source-ветка должна существовать в проекте.
-- Для создания MR и комментариев нужен scope `api`; с `read_api` создание вернёт 403.
+- Скрипт не делает `git push` и не создаёт ветки: `create` и `merge` вызывают только GitLab API, source-ветка должна существовать в проекте.
+- Для создания MR, комментариев и мерджа нужен scope `api`; с `read_api` создание/мердж вернут 403.
+- `merge` не игнорирует правила проекта: при неразрешённых обсуждениях, нехватке апрувов или красном пайплайне GitLab вернёт ошибку 405/406 — покажи её пользователю, не обходи.
 - Ссылка на MR может содержать `?` и `#` — скрипт парсит путь и iid, но передавай URL в кавычках.
 - Путь проекта в API URL-кодируется (`group%2Fproject`); не собирай API-запросы вручную.
 - Токен не выводить в stdout, stderr, логи или ответы. Скрипт печатает только ответы API и сообщения об ошибках без заголовков авторизации.
@@ -80,4 +92,5 @@ python3 "<skill_dir>/scripts/gitlab_mr.py" create <project> \
 - `list` печатает MR с iid, state, ветками, автором, title и web_url.
 - `show` печатает детали запрошенного MR, `comments` — несистемные комментарии/обсуждения.
 - `comment` печатает id созданного комментария, `create` — iid и web_url созданного MR.
+- `pipelines` печатает пайплайны MR, `jobs` — джобы, `log` — хвост лога; `approvals` — статус апрувов, `merge` — результат мерджа.
 - При отсутствии `GITLAB_TOKEN` скрипт печатает инструкцию по получению токена.
