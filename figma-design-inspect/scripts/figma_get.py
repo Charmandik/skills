@@ -11,6 +11,13 @@ from pathlib import Path
 
 API_ROOT = "https://api.figma.com/v1"
 TOKEN_FILES = (".zshrc", ".bashrc", ".profile")
+TOKEN_HELP = """FIGMA_TOKEN not found in environment or shell rc files.
+
+How to get a token:
+1. Open Figma -> Settings -> Security -> Personal access tokens (https://www.figma.com/settings).
+2. Generate a new token with scope "File content: read" (file_content:read).
+3. Export it: add `export FIGMA_TOKEN=...` to ~/.zshrc, ~/.bashrc or ~/.profile, or set it in the environment.
+4. Re-run this script. Never share or commit the token."""
 
 
 def fail(message):
@@ -127,7 +134,7 @@ def main():
 
     token = find_token()
     if not token:
-        fail("FIGMA_TOKEN not found in environment or shell rc files")
+        fail(TOKEN_HELP)
 
     if api_node:
         encoded_node = urllib.parse.quote(api_node, safe=":")

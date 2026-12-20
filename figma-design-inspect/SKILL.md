@@ -21,6 +21,7 @@ tags: [figma, design, rest-api, storage]
 ## Prerequisites
 
 - `FIGMA_TOKEN` в окружении или `export FIGMA_TOKEN=...` в `~/.zshrc` / `~/.bashrc` / `~/.profile`, scope `file_content:read`. Скрипт сам читает env, затем rc-файлы. Токен никогда не печатать и не пересылать в чат.
+- Если токена нет, скрипт завершается и печатает пошаговую инструкцию, как его получить (Figma → Settings → Security → Personal access tokens, scope File content: read). Передай эти шаги пользователю.
 - Python 3, только стандартная библиотека. MCP, Dev Mode и платные API не нужны.
 - Только бесплатный REST: Variables API требует Enterprise, но разрешённые значения цветов/стилей и ссылки `boundVariables` доступны в JSON узла.
 
